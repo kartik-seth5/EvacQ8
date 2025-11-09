@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>EMS Dashboard - ResQLink Message Center</title>
+
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  :root {
+    --bg: #0e1116;
+    --panel: #0f172acc;
+    --panel-solid: #0f172a;
+    --panel-border: #1f2937;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --accent: #1673ff;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+    --safe: #00b7ff;
+  }
+
+  body {
+    font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px;
+  }
+
+  .container {
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+
+  .header {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+    backdrop-filter: blur(16px) saturate(1.15);
+    box-shadow: 0 18px 48px rgba(0,0,0,.35);
+  }
+
+  .header h1 {
+    font-size: 28px;
+    margin-bottom: 8px;
+    color: var(--accent);
+  }
+
+  .header .subtitle {
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 20px;
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 16px;
+    align-items: center;
+  }
+
+  .field {
+    display: grid;
+    gap: 6px;
+  }
+
+  .field label {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .field input {
+    padding: 10px 14px;
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    background: var(--panel-solid);
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+
+  .btn {
+    padding: 11px 20px;
+    border: none;
+    border-radius: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 14px;
+    transition: opacity 0.2s;
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn.primary {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .btn.ghost {
+    background: var(--panel-solid);
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+  }
+
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--panel-solid);
+  }
+
+  .status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+
+  .status-dot.connected {
+    background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
+  }
+
+  .status-dot.disconnected {
+    background: var(--bad);
+  }
+
+  .messages-container {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 20px;
+    min-height: 500px;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+
+  .messages-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+
+  .messages-header h2 {
+    font-size: 20px;
+  }
+
+  .message-count {
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .messages-list {
+    display: grid;
+    gap: 12px;
+  }
+
+  .message-card {
+    background: var(--panel-solid);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 16px;
+    transition: border-color 0.2s;
+  }
+
+  .message-card:hover {
+    border-color: var(--accent);
+  }
+
+  .message-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    margin-bottom: 8px;
+  }
+
+  .message-time {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .message-sender {
+    font-size: 12px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .message-content {
+    font-size: 14px;
+    line-height: 1.5;
+    margin-bottom: 8px;
+  }
+
+  .message-location {
+    font-size: 12px;
+    color: var(--safe);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--muted);
+  }
+
+  .empty-state-icon {
+    font-size: 48px;
+    margin-bottom: 16px;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+
+  .stat-card {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+
+  .stat-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+
+  .stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  /* Scrollbar styling */
+  .messages-container::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .messages-container::-webkit-scrollbar-track {
+    background: var(--panel-solid);
+    border-radius: 4px;
+  }
+
+  .messages-container::-webkit-scrollbar-thumb {
+    background: var(--panel-border);
+    border-radius: 4px;
+  }
+
+  .messages-container::-webkit-scrollbar-thumb:hover {
+    background: var(--muted);
+  }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>🚨 EMS Dashboard</h1>
+      <div class="subtitle">ResQLink Message Center - Monitor all emergency communications</div>
+    </div>
+
+    <div class="stats">
+      <div class="stat-card">
+        <div class="stat-label">Total Messages</div>
+        <div class="stat-value" id="totalMessages">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Messages Today</div>
+        <div class="stat-value" id="todayMessages">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Connection Status</div>
+        <div class="stat-value" id="connectionStatus" style="font-size: 16px; color: var(--muted);">Disconnected</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="field" style="flex: 1;">
+        <label>API Base URL</label>
+        <input type="text" id="apiUrl" value="http://localhost:3001" placeholder="http://localhost:3001"/>
+      </div>
+      <div class="status">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Disconnected</span>
+      </div>
+      <button id="connectBtn" class="btn primary">Connect</button>
+    </div>
+
+    <div class="messages-container">
+      <div class="messages-header">
+        <h2>Emergency Messages</h2>
+        <div class="message-count" id="messageCount">0 messages</div>
+      </div>
+      <div class="messages-list" id="messagesList">
+        <div class="empty-state">
+          <div class="empty-state-icon">📭</div>
+          <div>No messages yet. Click Connect to start receiving.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let messages = [];
+let messageIds = new Set();
+let pollInterval = null;
+let connected = false;
+
+function getApiUrl() {
+  const input = document.getElementById('apiUrl');
+  return input ? input.value.trim() : 'http://localhost:3001';
+}
+
+function updateStatus(status, color) {
+  const statusText = document.getElementById('statusText');
+  const statusDot = document.getElementById('statusDot');
+  const connectionStatus = document.getElementById('connectionStatus');
+  
+  if (statusText) statusText.textContent = status;
+  if (connectionStatus) connectionStatus.textContent = status;
+  
+  if (statusDot) {
+    statusDot.className = 'status-dot';
+    if (status === 'Connected') {
+      statusDot.classList.add('connected');
+      if (connectionStatus) connectionStatus.style.color = 'var(--ok)';
+    } else {
+      statusDot.classList.add('disconnected');
+      if (connectionStatus) connectionStatus.style.color = 'var(--bad)';
+    }
+  }
+}
+
+function formatMessage(msg) {
+  let displayText = msg;
+  let timestamp = '';
+  let sender = '';
+  
+  // Parse backend message format
+  const timestampMatch = msg.match(/Received message at ([^:]+):/);
+  if (timestampMatch) {
+    timestamp = timestampMatch[1];
+    const senderMatch = msg.match(/from ([^:]+):/);
+    if (senderMatch) {
+      sender = senderMatch[1];
+      displayText = msg.replace(/Received message at [^:]+: from [^:]+: /, '');
+    }
+  }
+  
+  return {
+    text: displayText,
+    timestamp: timestamp || new Date().toLocaleString(),
+    sender: sender || 'Unknown',
+    raw: msg
+  };
+}
+
+function parseLocation(msg) {
+  const coordPatterns = [
+    /lat[:\s]*]?\s*([-+]?\d+\.?\d*)[,\s]+lon[:\s]*?\s*([-+]?\d+\.?\d*)/i,
+    /([-+]?\d+\.?\d*)[,\s]+([-+]?\d+\.?\d*)/,
+    /at\s+([-+]?\d+\.?\d*)[,\s]+([-+]?\d+\.?\d*)/i
+  ];
+  
+  for (const pattern of coordPatterns) {
+    const match = msg.match(pattern);
+    if (match) {
+      const lat = parseFloat(match[1]);
+      const lon = parseFloat(match[2]);
+      if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+        return { lat, lon };
+      }
+    }
+  }
+  return null;
+}
+
+function renderMessages() {
+  const container = document.getElementById('messagesList');
+  const countEl = document.getElementById('messageCount');
+  const totalEl = document.getElementById('totalMessages');
+  const todayEl = document.getElementById('todayMessages');
+  
+  if (!container) return;
+  
+  if (messages.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">📭</div>
+        <div>No messages yet. Waiting for incoming messages...</div>
+      </div>
+    `;
+    if (countEl) countEl.textContent = '0 messages';
+    if (totalEl) totalEl.textContent = '0';
+    if (todayEl) todayEl.textContent = '0';
+    return;
+  }
+  
+  const today = new Date().toDateString();
+  const todayCount = messages.filter(msg => {
+    const formatted = formatMessage(msg);
+    return formatted.timestamp && new Date(formatted.timestamp).toDateString() === today;
+  }).length;
+  
+  if (countEl) countEl.textContent = `${messages.length} message${messages.length !== 1 ? 's' : ''}`;
+  if (totalEl) totalEl.textContent = messages.length;
+  if (todayEl) todayEl.textContent = todayCount;
+  
+  container.innerHTML = messages.map((msg, idx) => {
+    const formatted = formatMessage(msg);
+    const location = parseLocation(msg);
+    
+    return `
+      <div class="message-card">
+        <div class="message-header">
+          <div class="message-sender">${formatted.sender}</div>
+          <div class="message-time">${formatted.timestamp}</div>
+        </div>
+        <div class="message-content">${formatted.text}</div>
+        ${location ? `
+          <div class="message-location">
+            📍 Location: ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}
+            <a href="https://www.google.com/maps?q=${location.lat},${location.lon}" target="_blank" style="margin-left: 8px; color: var(--accent); text-decoration: none;">View on Map</a>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }).reverse().join(''); // Show newest first
+}
+
+async function fetchMessages() {
+  const apiUrl = getApiUrl();
+  if (!apiUrl) return;
+  
+  try {
+    const response = await fetch(`${apiUrl}/api/messages`, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
+    
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    
+    const data = await response.json();
+    if (!Array.isArray(data)) {
+      console.warn('Expected array but got:', typeof data, data);
+      return;
+    }
+    
+    // Update messages list, avoiding duplicates
+    const newMessages = [];
+    data.forEach(msg => {
+      const msgStr = typeof msg === 'string' ? msg : JSON.stringify(msg);
+      if (!messageIds.has(msgStr)) {
+        messageIds.add(msgStr);
+        newMessages.push(msgStr);
+      }
+    });
+    
+    if (newMessages.length > 0) {
+      messages = [...messages, ...newMessages].slice(-500); // Keep last 500
+      renderMessages();
+    }
+    
+    updateStatus('Connected', 'var(--ok)');
+    connected = true;
+  } catch (err) {
+    console.error('Failed to fetch messages:', err);
+    if (connected) {
+      updateStatus('Disconnected', 'var(--bad)');
+      connected = false;
+    }
+  }
+}
+
+function startPolling() {
+  if (pollInterval) clearInterval(pollInterval);
+  updateStatus('Connecting...', 'var(--warn)');
+  fetchMessages(); // Initial fetch
+  pollInterval = setInterval(fetchMessages, 2000); // Poll every 2 seconds
+}
+
+function stopPolling() {
+  if (pollInterval) {
+    clearInterval(pollInterval);
+    pollInterval = null;
+  }
+  connected = false;
+  updateStatus('Disconnected', 'var(--muted)');
+}
+
+// Event listeners
+document.addEventListener('DOMContentLoaded', () => {
+  const connectBtn = document.getElementById('connectBtn');
+  const apiUrlInput = document.getElementById('apiUrl');
+  
+  // Auto-connect after a short delay
+  setTimeout(() => {
+    startPolling();
+    if(connectBtn) connectBtn.textContent = 'Disconnect';
+  }, 1000);
+  
+  connectBtn?.addEventListener('click', () => {
+    if (connected) {
+      stopPolling();
+      connectBtn.textContent = 'Connect';
+    } else {
+      startPolling();
+      connectBtn.textContent = 'Disconnect';
+    }
+  });
+  
+  apiUrlInput?.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') {
+      if (connected) {
+        stopPolling();
+        connectBtn.textContent = 'Connect';
+      }
+      startPolling();
+      connectBtn.textContent = 'Disconnect';
+    }
+  });
+  
+  // Initial render
+  renderMessages();
+});
+</script>
+</body>
+</html>
+

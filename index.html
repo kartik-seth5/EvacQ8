@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>EvacQ8 – Integrated Safety Route & Hazard Reporter</title>
+
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+  /* =========================
+     Design tokens
+     ========================= */
+  :root{
+    --bg:#0e1116; --panel:#0f172acc; --panel-solid:#0f172a; --panel-border:#1f2937;
+    --text:#e5e7eb; --muted:#9ca3af; --accent:#1673ff;
+    --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --alt:#64748b; --safe:#00b7ff;
+    --r:16px; --shadow:0 18px 48px rgba(0,0,0,.35);
+  }
+  body.light{
+    --bg:#f6f7fb; --panel:#ffffffcc; --panel-solid:#fff; --panel-border:#e5e7eb;
+    --text:#0b1220; --muted:#4b5563; --shadow:0 10px 28px rgba(0,0,0,.12);
+  }
+
+  /* =========================
+     Global layout
+     ========================= */
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);
+    font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  #map{position:absolute;inset:0}
+
+  .card{background:var(--panel);border:1px solid var(--panel-border);border-radius:var(--r);
+    backdrop-filter:blur(16px) saturate(1.15);box-shadow:var(--shadow)}
+  .btn{padding:11px 14px;border:none;border-radius:12px;font-weight:700;cursor:pointer}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.ghost{background:var(--panel-solid);border:1px solid var(--panel-border);color:var(--text)}
+  .chip{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;
+    background:var(--panel-solid);border:1px solid var(--panel-border);border-radius:999px}
+  .mini{font-size:12px}
+
+  /* =========================
+     Top bar
+     ========================= */
+  .topbar{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:1000;
+    width:min(1200px,calc(100% - 24px))}
+  .dir{display:grid;gap:10px;padding:10px;grid-template-columns:1.35fr auto 1.35fr auto auto auto}
+  .dir input{width:100%;padding:12px 14px;border:1px solid var(--panel-border);border-radius:12px;
+    background:var(--panel-solid);color:var(--text);font-size:14px}
+  .swap{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;
+    border:1px solid var(--panel-border);background:var(--panel-solid);cursor:pointer}
+
+  /* Segmented control */
+  .seg{display:inline-grid;grid-auto-flow:column;border:1px solid var(--panel-border);
+    border-radius:12px;overflow:hidden}
+  .seg button{min-width:96px;padding:10px 12px;background:var(--panel-solid);border:none;
+    color:var(--text);cursor:pointer;font-weight:700}
+  .seg button+button{border-left:1px solid var(--panel-border)}
+  .seg button.active{background:var(--accent);color:#fff}
+
+  /* =========================
+     Left panel (Directions)
+     ========================= */
+  .left{position:absolute;top:120px;left:16px;width:min(420px,calc(100% - 32px));z-index:900}
+  .left .hdr{display:flex;align-items:center;justify-content:space-between;padding:12px;
+    border-bottom:1px solid var(--panel-border)}
+  .left .sum{position:sticky;top:0;display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;
+    background:linear-gradient(to bottom,var(--panel),transparent)}
+  .left .steps{padding:0 12px 12px 12px;max-height:62vh;overflow:auto}
+  .step{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:10px;border-radius:12px;
+    background:var(--panel-solid);border:1px solid var(--panel-border);margin-bottom:8px}
+  .num{width:22px;height:22px;border-radius:999px;display:grid;place-items:center;
+    font-weight:700;background:var(--accent);color:#fff}
+
+  /* =========================
+     Right panel as accordion
+     ========================= */
+  .right{position:absolute;top:120px;right:16px;width:min(360px,calc(100% - 32px));z-index:950}
+  .accordion{padding:8px}
+  details.ac{border:1px solid var(--panel-border);border-radius:14px;background:var(--panel-solid);
+    margin:8px 0;overflow:hidden}
+  details.ac summary{
+    list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;
+    gap:12px;padding:14px 16px;font-weight:800}
+  details.ac summary::-webkit-details-marker{display:none}
+  .chev{transition:transform .2s ease}
+  details[open] .chev{transform:rotate(90deg)}
+  .ac-body{padding:12px 12px 14px 12px;border-top:1px solid var(--panel-border);
+    display:grid;gap:12px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .row .leftc{display:flex;align-items:center;gap:10px}
+  .text{font-size:13px;font-weight:700;line-height:1.2}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .dot.safe{background:var(--safe)} .dot.alt{background:var(--alt)} .dot.bad{background:var(--bad)}
+  .dot.warn{background:var(--warn)} .dot.ok{background:var(--ok)} .dot.pin{background:#9b59b6}
+
+  .inline{display:inline-flex;gap:8px;align-items:center}
+  .field{display:grid;gap:6px}
+  input[type="text"],input[type="number"],textarea,select{
+    width:100%;background:var(--panel);color:var(--text);border:1px solid var(--panel-border);
+    border-radius:12px;padding:10px;outline:none}
+  input[type="file"]{width:100%;background:var(--panel);color:var(--text);border:1px dashed var(--panel-border);
+    border-radius:12px;padding:10px}
+  textarea{resize:vertical}
+
+  /* =========================
+     Autocomplete
+     ========================= */
+  .ac-wrap{position:relative}
+  .ac-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:1100;background:var(--panel);
+    border:1px solid var(--panel-border);border-radius:12px;overflow:auto;max-height:260px;display:none}
+  .ac-list.open{display:block}
+  .ac-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--panel-border);cursor:pointer}
+  .ac-item:last-child{border-bottom:none}
+  .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--panel-border);background:var(--panel-solid)}
+  .ac-title{font-size:14px}
+  .ac-sub{font-size:12px;color:var(--muted);margin-left:auto}
+  .ac-item.active{background:rgba(255,255,255,.06)}
+
+  /* =========================
+     Toast and notice
+     ========================= */
+  .toast{position:absolute;right:24px;top:24px;display:none;z-index:1300}
+  .toast.open{display:block}
+  .notice{position:absolute;left:50%;top:8px;transform:translateX(-50%);width:min(960px,calc(100% - 32px));display:none;z-index:1200}
+  .notice.open{display:block}
+
+  /* =========================
+     Severity sliders - solid track and flush thumb
+     ========================= */
+  .range-wrap{position:relative}
+  input[type="range"]{
+    --thumb-size: 26px;                /* consistent big thumb */
+    --track-h: 18px;                   /* track height */
+    --track-color: #00ff00;            /* JS updates this live */
+    -webkit-appearance:none;appearance:none;width:100%;
+    height:var(--track-h); padding:0 calc(var(--thumb-size)/2); /* flush ends */
+    border:none; outline:none; background:transparent;
+  }
+  input[type="range"]::before{
+    content:"";display:block;height:var(--track-h);border-radius:10px;background:var(--track-color);
+  }
+  input[type="range"]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:var(--thumb-size);height:var(--thumb-size);
+    border-radius:50%;background:#fff;border:3px solid var(--track-color);cursor:pointer;
+    margin-top:calc((var(--track-h) - var(--thumb-size))/2);
+  }
+  input[type="range"]::-moz-range-thumb{
+    width:var(--thumb-size);height:var(--thumb-size);border-radius:50%;
+    background:#fff;border:3px solid var(--track-color);cursor:pointer;
+  }
+  input[type="range"]::-moz-range-track{
+    height:var(--track-h);border-radius:10px;background:var(--track-color);
+  }
+
+  /* =========================
+     Responsive tweaks
+     ========================= */
+  @media(max-width:980px){
+    .right{top:auto;bottom:16px}
+    .left{top:96px}
+    .dir{grid-template-columns:1fr;gap:8px}
+  }
+</style>
+</head>
+<body>
+  <!-- Main map -->
+  <div id="map"></div>
+
+  <!-- Top bar -->
+  <div class="topbar card">
+    <div class="dir">
+      <div class="ac-wrap">
+        <input id="originSearch" placeholder="From: My Location" autocomplete="off"/>
+        <div id="acOrigin" class="ac-list"></div>
+      </div>
+      <div id="btnSwap" class="swap" title="Swap A-B">⇅</div>
+      <div class="ac-wrap">
+        <input id="destSearch" placeholder="To: address, place, safety" autocomplete="off"/>
+        <div id="acDest" class="ac-list"></div>
+      </div>
+
+      <div class="seg" title="Mode">
+        <button id="modeSafest" class="active" type="button">Safest</button>
+        <button id="modeFastest" type="button">Fastest</button>
+      </div>
+
+      <button id="btnNearestSafety" class="btn ghost">Nearest Safe</button>
+      <button id="btnResQLink" class="btn ghost">ResQLink</button>
+      <button id="btnStart" class="btn primary">Start</button>
+    </div>
+  </div>
+
+  <!-- Left: Directions -->
+  <div class="left card">
+    <div class="hdr">
+      <div style="font-weight:700">Directions</div>
+      <div class="inline">
+        <button id="btnTheme" class="btn ghost" title="Toggle theme">🌗</button>
+      </div>
+    </div>
+    <div id="summary" class="sum"></div>
+    <div id="steps" class="steps">No steps yet.</div>
+  </div>
+
+  <!-- Right: Accordion panels -->
+  <div class="right">
+    <div class="accordion">
+
+      <!-- Layers and Legend -->
+      <details class="ac" open>
+        <summary>
+          <span>Layers and Legend</span>
+          <span class="chev">›</span>
+        </summary>
+        <div class="ac-body">
+          <div class="row">
+            <div class="leftc"><span class="dot safe"></span><div class="text">Safest route</div></div>
+            <label class="inline"><input id="toggleRoute" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot alt"></span><div class="text">Alternate routes</div></div>
+            <label class="inline"><input id="toggleAlt" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot bad"></span><div class="text">Hazard polygons</div></div>
+            <label class="inline"><input id="toggleHaz" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot warn"></span><div class="text">Hazard buffers</div></div>
+            <label class="inline"><input id="toggleBuf" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot ok"></span><div class="text">Safety zones</div></div>
+            <label class="inline"><input id="toggleSafe" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot pin"></span><div class="text">User hazard pins</div></div>
+            <label class="inline"><input id="togglePins" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+          <div class="row">
+            <div class="leftc"><span class="dot" style="background:#1673ff"></span><div class="text">ResQLink messages</div></div>
+            <label class="inline"><input id="toggleMessages" type="checkbox" checked> <span class="mini">show</span></label>
+          </div>
+        </div>
+      </details>
+
+      <!-- Report Hazard (merged from DisasterWatch) -->
+      <details class="ac" open>
+        <summary>
+          <span>Report Hazard</span>
+          <span class="chev">›</span>
+        </summary>
+        <div class="ac-body">
+          <div class="field">
+            <label class="mini">Photo</label>
+            <input id="photo" type="file" accept="image/*" capture="environment"/>
+          </div>
+
+          <div class="row">
+            <button id="gpsBtn" class="btn ghost" style="width:auto">Use my GPS</button>
+            <span id="gpsStatus" class="mini" style="color:var(--muted)"></span>
+          </div>
+
+          <div class="field">
+            <label class="mini" for="type">Type</label>
+            <select id="type">
+              <option>unknown</option><option>flood</option><option>fire</option>
+              <option>debris</option><option>power-outage</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="mini" for="severity">Severity</label>
+            <div class="range-wrap"><input id="severity" type="range" min="0" max="100" value="40"/></div>
+          </div>
+
+          <div class="field">
+            <label class="mini" for="notes">Notes</label>
+            <textarea id="notes" rows="2" placeholder="Short description"></textarea>
+          </div>
+
+          <div class="row">
+            <button id="save" class="btn primary" style="width:100%">Save to map</button>
+          </div>
+          <div id="err" class="mini" style="color:#ff6b6b"></div>
+
+          <div class="row" style="gap:8px">
+            <button id="exportGeo" class="btn ghost" style="width:50%">Export GeoJSON</button>
+            <button id="importGeo" class="btn ghost" style="width:50%">Import GeoJSON</button>
+          </div>
+          <button id="clearPins" class="btn ghost">Clear all pins</button>
+        </div>
+      </details>
+
+      <!-- Settings -->
+      <details class="ac">
+        <summary>
+          <span>Settings</span>
+          <span class="chev">›</span>
+        </summary>
+        <div class="ac-body">
+          <!-- Mock hazards -->
+          <div class="field">
+            <label class="mini">Mock a Disaster</label>
+            <div class="row">
+              <button id="btnMockFlood" class="btn ghost" style="width:33%">Flood</button>
+              <button id="btnMockWildfire" class="btn ghost" style="width:33%">Wildfire</button>
+              <button id="btnMockQuake" class="btn ghost" style="width:33%">Quake</button>
+            </div>
+            <button id="btnClearHazards" class="btn ghost">Clear hazards</button>
+          </div>
+
+          <!-- Buffer radius slider -->
+          <div class="field">
+            <label class="mini">Hazard buffer radius (meters)</label>
+            <div class="range-wrap"><input id="bufferSlider" type="range" min="0" max="1000" step="50" value="350"/></div>
+            <div class="mini" id="bufferLbl" style="color:var(--muted)">350 m</div>
+          </div>
+
+          <!-- Custom GeoJSON -->
+          <div class="field">
+            <label class="mini">Custom Hazard GeoJSON (FeatureCollection of Polygon or MultiPolygon)</label>
+            <textarea id="hazardGeoJSON" rows="5" placeholder='{"type":"FeatureCollection","features":[...]}'></textarea>
+            <div class="row">
+              <button id="btnLoadHazards" class="btn primary" style="width:50%">Load</button>
+              <button id="btnExampleHazards" class="btn ghost" style="width:50%">Example</button>
+            </div>
+          </div>
+
+          <!-- Safety zones -->
+          <div class="field">
+            <label class="mini">Add Safety Zone</label>
+            <input id="safetyName" type="text" placeholder="Community Shelter"/>
+            <input id="safetyAddress" type="text" placeholder="123 Main St or 43.65,-79.38" style="margin-top:6px"/>
+            <div class="row" style="gap:8px">
+              <button id="btnAddSafety" class="btn primary" style="width:50%">Add</button>
+              <button id="btnNearestSafety2" class="btn ghost" style="width:50%">Nearest by road</button>
+            </div>
+            <select id="safetySelect"></select>
+          </div>
+
+          <!-- Location + Diagnostics -->
+          <div class="row" style="gap:8px">
+            <button id="btnLocate" class="btn primary" style="width:50%">Use My Location</button>
+            <button id="btnTheme2" class="btn ghost" style="width:50%">Toggle Theme</button>
+          </div>
+          <div class="row" style="gap:8px">
+            <button id="btnRunTests" class="btn ghost" style="width:50%">Run tests</button>
+            <button id="btnSimGeoError" class="btn ghost" style="width:50%">Simulate geo error</button>
+          </div>
+
+          <!-- Import Export Safety Zones -->
+          <div class="field">
+            <label class="mini">Import or Export Safety Zones</label>
+            <div id="drop" class="btn ghost" style="justify-content:center;border:2px dashed var(--panel-border)">Drop CSV or GeoJSON here</div>
+            <div class="row" style="gap:8px">
+              <input id="fileImport" type="file" accept=".csv,.json,application/json,text/csv"/>
+              <button id="btnImport" class="btn primary" style="width:auto">Import</button>
+            </div>
+            <div class="row" style="gap:8px">
+              <button id="btnDownloadTemplate" class="btn ghost" style="width:50%">CSV Template</button>
+              <button id="btnExportCSV" class="btn ghost" style="width:50%">Export CSV</button>
+            </div>
+            <button id="btnExportGeoJSON" class="btn ghost">Export GeoJSON</button>
+            <div class="mini" id="importStatus" style="color:var(--muted)">No imports yet</div>
+            <p class="mini" style="margin-top:6px;color:var(--muted)">CSV headers: <code>name,lat,lon</code> or <code>name,address</code></p>
+          </div>
+        </div>
+      </details>
+
+      <!-- ResQLink Messaging -->
+      <details class="ac" id="resqlinkPanel">
+        <summary>
+          <span>ResQLink Messaging</span>
+          <span class="chev">›</span>
+        </summary>
+        <div class="ac-body">
+          <div class="field">
+            <label class="mini">API Base URL</label>
+            <input id="resqlinkApiUrl" type="text" value="http://localhost:3001" placeholder="http://localhost:3001"/>
+          </div>
+          
+          <div class="row">
+            <span id="resqlinkStatus" class="mini" style="color:var(--muted)">Disconnected</span>
+            <button id="resqlinkConnect" class="btn ghost" style="width:auto">Connect</button>
+          </div>
+
+          <div class="field">
+            <label class="mini">Messages</label>
+            <div id="resqlinkMessages" style="max-height:300px;overflow-y:auto;background:var(--panel-solid);border:1px solid var(--panel-border);border-radius:12px;padding:10px;display:grid;gap:8px"></div>
+          </div>
+
+          <div class="field">
+            <label class="mini">Send Message</label>
+            <div class="row" style="gap:8px">
+              <input id="resqlinkMessageInput" type="text" placeholder="Type your message..." style="flex:1"/>
+              <button id="resqlinkSend" class="btn primary" style="width:auto">Send</button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </div>
+  </div>
+
+  <!-- Toast + notice -->
+  <div id="toast" class="toast"><div class="card" id="toastMsg" style="padding:10px 12px;font-size:13px">Done</div></div>
+  <div id="notice" class="notice"><div class="card" style="padding:10px 12px;font-size:13px;display:flex;gap:10px">
+    <div>⚠️ <strong id="noticeTitle">Location unavailable</strong> <span id="noticeMsg">You can still type an origin or click the map.</span></div>
+    <button id="noticeClose" class="btn ghost">Close</button>
+  </div></div>
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+  <script src="https://unpkg.com/exifr/dist/full.umd.js"></script>
+
+<script>
+/* =====================================================================================
+   INTEGRATED APP SCRIPT
+   This merges the routing safety app and the local hazard capture app into one page.
+   Everything below is commented explicitly for clarity.
+   ===================================================================================== */
+
+/* ========= globals ========= */
+let map, originMarker=null, destMarker=null, routeLayer=null, altRouteLayers=[];
+let hazardLayer=null, hazardBufferLayer=null, userPinsLayer=null;  // polygon hazards, buffers, and your hazard pins
+let routeMode='safest';
+let resqlinkMessagesLayer=null, resqlinkPollInterval=null, resqlinkConnected=false;
+
+/* Preloaded safety zones (editable by user via Settings) */
+const safetyZones=[
+  { name:'City Hall Shelter', lat:43.6534817, lon:-79.3839347 },
+  { name:'Community Center West', lat:43.645, lon:-79.4 },
+  { name:'High School Gym', lat:43.66, lon:-79.35 }
+];
+
+/* External endpoints */
+const OSRM_BASE='https://router.project-osrm.org';
+const PHOTON_BASE='https://photon.komoot.io/api/';
+
+/* Ontario bias to help autocomplete prefer Ontario */
+const ON_BBOX=[-95.16,41.66,-74.34,56.90];
+const ON_BIAS={lat:47.5,lon:-84.5};
+const isSecureContext = window.isSecureContext || location.protocol === 'https:' || ['localhost','127.0.0.1','::1'].includes(location.hostname);
+
+/* ========= helpers: UI feedback ========= */
+const toastEl = ()=>document.getElementById('toast');
+const toastMsgEl = ()=>document.getElementById('toastMsg');
+function toast(msg){ toastMsgEl().textContent=msg; toastEl().classList.add('open'); setTimeout(()=>toastEl().classList.remove('open'), 2200); }
+function showNotice(t,m){ const n=document.getElementById('notice'); document.getElementById('noticeTitle').textContent=t; document.getElementById('noticeMsg').textContent=m; n.classList.add('open'); }
+function hideNotice(){ document.getElementById('notice').classList.remove('open'); }
+
+/* ========= map init ========= */
+function initMap(){
+  map=L.map('map',{zoomControl:true}).setView([43.6535,-79.3839],12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+  // Layer for user hazard pins
+  userPinsLayer = L.layerGroup().addTo(map);
+
+  // Layer for ResQLink message markers
+  resqlinkMessagesLayer = L.layerGroup().addTo(map);
+
+  refreshSafetyDropdown(); drawSafetyMarkers();
+}
+
+/* ========= geolocate ========= */
+function geoErrorMessage(err){
+  if(!isSecureContext) return 'Needs HTTPS or localhost for precise geolocation.';
+  if(!navigator.geolocation) return 'Browser does not support Geolocation.';
+  if(!err) return 'Unable to get your location.';
+  return {1:'Permission denied.',2:'Position unavailable.',3:'Timed out.'}[err.code] || 'Geolocation error.';
+}
+function getPosition(o={enableHighAccuracy:true,timeout:10000,maximumAge:0}){
+  return new Promise((res,rej)=>{ if(!navigator.geolocation){ rej(new Error('GeolocationUnsupported')); return; } navigator.geolocation.getCurrentPosition(res,rej,o); });
+}
+async function locateMe(){
+  try{
+    if(!isSecureContext){ showNotice('Location blocked', geoErrorMessage()); return; }
+    const p=await getPosition(); const lat=p.coords.latitude, lon=p.coords.longitude;
+    setOrigin([lat,lon]); map.setView([lat,lon],14);
+    document.getElementById('originSearch').value='My Location'; hideNotice();
+  }catch(e){ showNotice('Location unavailable', geoErrorMessage(e)); }
+}
+
+/* ========= safety zones ========= */
+function refreshSafetyDropdown(){ const sel=document.getElementById('safetySelect'); if(!sel) return; sel.innerHTML=''; safetyZones.forEach((z,i)=>{ const o=document.createElement('option'); o.value=String(i); o.textContent=`${z.name} (${z.lat.toFixed(5)}, ${z.lon.toFixed(5)})`; sel.appendChild(o); }); }
+function drawSafetyMarkers(){ if(!map) return; map.eachLayer(l=>{ if(l._safetyZoneMarker) map.removeLayer(l); }); safetyZones.forEach(z=>{ const m=L.circleMarker([z.lat,z.lon],{radius:7,color:'#16a34a',fillColor:'#22c55e',fillOpacity:.9,weight:2}).addTo(map); m._safetyZoneMarker=true; m.bindPopup(`<strong>${z.name}</strong><br>${z.lat.toFixed(5)}, ${z.lon.toFixed(5)}<br/><button id="go_${z.lat}_${z.lon}">Route here</button>`); m.on('popupopen',()=>{ const btn=document.getElementById(`go_${z.lat}_${z.lon}`); if(btn) btn.onclick=()=>{ setDestination([z.lat,z.lon]); buildRoute(); }; }); }); }
+function setSafetyMarkersVisible(show){ map.eachLayer(l=>{ if(l._safetyZoneMarker){ if(show){ if(!map.hasLayer(l)) l.addTo(map);} else { map.removeLayer(l);} }}); }
+function addIfNew(item){ const key=z=>`${z.name.toLowerCase().trim()}@${z.lat.toFixed(6)}@${z.lon.toFixed(6)}`; const k=key(item); for(const z of safetyZones){ if(key(z)===k) return false; } safetyZones.push(item); return true; }
+async function addSafetyZoneFromInput(){
+  const name=document.getElementById('safetyName').value.trim();
+  const address=document.getElementById('safetyAddress').value.trim();
+  if(!name||!address){ alert('Enter a name and an address or lat,lon'); return; }
+  let lat,lon;
+  if(address.includes(',')){ const p=address.split(',').map(s=>s.trim()); lat=parseFloat(p[0]); lon=parseFloat(p[1]); if(Number.isNaN(lat)||Number.isNaN(lon)){ alert('Use format lat,lon'); return; } }
+  else { const g=await geocode(address); if(!g){ alert('Address not found'); return; } lat=g.lat; lon=g.lon; }
+  if(addIfNew({name,lat,lon})) { refreshSafetyDropdown(); drawSafetyMarkers(); toast('Added safety zone'); } else { toast('Skipped duplicate'); }
+}
+
+/* ========= origin/destination markers ========= */
+function setOrigin(latlng){ if(originMarker) map.removeLayer(originMarker); originMarker=L.marker(latlng,{draggable:true}).addTo(map).bindTooltip('Origin',{permanent:true,offset:[0,-20]}).openTooltip(); }
+function setDestination(latlng){ if(destMarker) map.removeLayer(destMarker); destMarker=L.marker(latlng,{draggable:true}).addTo(map).bindTooltip('Destination',{permanent:true,offset:[0,-20]}).openTooltip(); }
+function swapAandB(){ const a=document.getElementById('originSearch'); const b=document.getElementById('destSearch'); const t=a.value; a.value=b.value; b.value=t; if(originMarker&&destMarker){ const o=originMarker.getLatLng(); const d=destMarker.getLatLng(); setOrigin([d.lat,d.lng]); setDestination([o.lat,o.lng]); } }
+
+/* ========= geocoding & autocomplete (Photon) ========= */
+function classifyPhotonProps(p){
+  const key=(p.osm_key||'').toLowerCase(), val=(p.osm_value||'').toLowerCase(), cls=(p.class||'').toLowerCase(), typ=(p.type||'').toLowerCase();
+  if(key==='amenity'&&val==='fuel') return {label:'Gas',emoji:'⛽'};
+  if(key==='amenity'&&(val==='restaurant'||val==='fast_food'||val==='cafe')) return {label:'Food',emoji:'🍔'};
+  if(key==='shop') return {label:'Store',emoji:'🛍️'};
+  if(key==='building'&&(typ==='house'||typ==='residential')) return {label:'Home',emoji:'🏠'};
+  if(cls==='highway') return {label:'Road',emoji:'🛣️'};
+  if(key==='amenity'&&val==='hospital') return {label:'Hospital',emoji:'🏥'};
+  if(key==='amenity'&&(val==='police'||val==='fire_station')) return {label:'Services',emoji:'🚓'};
+  return {label:'Place',emoji:'📍'};
+}
+function formatPhotonLabel(f){ const p=f.properties||{}; const parts=[]; if(p.name) parts.push(p.name); if(p.city&&p.city!==p.name) parts.push(p.city); if(p.state) parts.push(p.state); if(p.country) parts.push(p.country); return parts.join(', '); }
+function inOntario(feature){
+  const p=feature.properties||{}; const [lon,lat]=feature.geometry.coordinates||[];
+  const inside=lon>=ON_BBOX[0]&&lon<=ON_BBOX[2]&&lat>=ON_BBOX[1]&&lat<=ON_BBOX[3];
+  const countryOk=(p.country||'').toLowerCase()==='canada';
+  const stateOk=(p.state||p.county||'').toLowerCase().includes('ontario');
+  return inside || (countryOk && stateOk);
+}
+async function geocode(q){
+  const url=`${PHOTON_BASE}?q=${encodeURIComponent(q)}&limit=1&lang=en&lat=${ON_BIAS.lat}&lon=${ON_BIAS.lon}`;
+  const r=await fetch(url); if(!r.ok) return null;
+  const d=await r.json(); if(!d.features||!d.features.length) return null;
+  const f=d.features[0]; return {lat:f.geometry.coordinates[1], lon:f.geometry.coordinates[0], label:formatPhotonLabel(f)};
+}
+function setupAutocomplete(inputId,listId,isOrigin){
+  const input=document.getElementById(inputId); const list=document.getElementById(listId);
+  let timer=null, items=[], active=-1, ctrl=null;
+  function close(){ list.classList.remove('open'); list.innerHTML=''; active=-1; if(ctrl) ctrl.abort(); }
+  function pick(i){ const f=items[i]; if(!f) return; const lat=f.geometry.coordinates[1], lon=f.geometry.coordinates[0]; input.value=formatPhotonLabel(f); const latlng=[lat,lon]; if(isOrigin) setOrigin(latlng); else setDestination(latlng); map.setView(latlng,15); close(); }
+  function sync(){ Array.from(list.children).forEach((el,idx)=>el.classList.toggle('active',idx===active)); }
+
+  input.addEventListener('input', ()=>{
+    const q=input.value.trim();
+    if(q.toLowerCase()==='my location'){ list.classList.remove('open'); return; }
+    if(q.length<2){ close(); return; }
+    clearTimeout(timer);
+    timer=setTimeout(async ()=>{
+      try{
+        if(ctrl) ctrl.abort(); ctrl=new AbortController();
+        const url=`${PHOTON_BASE}?q=${encodeURIComponent(q)}&limit=8&lang=en&lat=${ON_BIAS.lat}&lon=${ON_BIAS.lon}`;
+        const res=await fetch(url,{signal:ctrl.signal}); if(!res.ok){ close(); return; }
+        const data=await res.json();
+        items=(data.features||[]).filter(inOntario).slice(0,8);
+        if(!items.length){ close(); return; }
+        list.innerHTML=items.map((f,i)=>{ const t=classifyPhotonProps(f.properties||{}); return `<div class="ac-item" data-i="${i}"><span class="badge">${t.emoji} ${t.label}</span><div class="ac-title">${formatPhotonLabel(f)}</div><div class="ac-sub">${(f.properties&&f.properties.osm_key)||''}</div></div>`; }).join('');
+        list.classList.add('open');
+      }catch{ close(); }
+    }, 140);
+  });
+  list.addEventListener('mousedown',e=>{const el=e.target.closest('.ac-item'); if(!el) return; pick(parseInt(el.dataset.i));});
+  input.addEventListener('keydown',e=>{
+    if(!list.classList.contains('open')) return;
+    if(e.key==='ArrowDown'){ active=Math.min(active+1, items.length-1); sync(); e.preventDefault(); }
+    else if(e.key==='ArrowUp'){ active=Math.max(active-1, 0); sync(); e.preventDefault(); }
+    else if(e.key==='Enter'){ if(active>=0){ pick(active); e.preventDefault(); } }
+    else if(e.key==='Escape'){ close(); }
+  });
+  document.addEventListener('click',e=>{ if(!list.contains(e.target) && e.target!==input) close(); });
+}
+
+/* ========= hazards: polygons and buffers ========= */
+function clearHazards(){ if(hazardLayer){ try{ map.removeLayer(hazardLayer);}catch{} hazardLayer=null; } if(hazardBufferLayer){ try{ map.removeLayer(hazardBufferLayer);}catch{} hazardBufferLayer=null; } }
+function mockHazards(type){
+  const c=map.getCenter(), cx=c.lng, cy=c.lat;
+  const box=(lon,lat,dx,dy)=>[[[lon-dx,lat-dy],[lon+dx,lat-dy],[lon+dx,lat+dy],[lon-dx,lat+dy],[lon-dx,lat-dy]]];
+  let features=[];
+  if(type==='flood'){ features=[ {type:'Feature',properties:{name:'Flooded lowland'},geometry:{type:'Polygon',coordinates:box(cx-0.01,cy-0.002,0.012,0.004)}}, {type:'Feature',properties:{name:'Flooded underpass'},geometry:{type:'Polygon',coordinates:box(cx+0.008,cy+0.004,0.006,0.003)}} ]; }
+  else if(type==='wildfire'){ features=[ {type:'Feature',properties:{name:'Active fire'},geometry:{type:'Polygon',coordinates:box(cx-0.012,cy+0.008,0.006,0.005)}}, {type:'Feature',properties:{name:'Spot fire'},geometry:{type:'Polygon',coordinates:box(cx+0.015,cy+0.01,0.004,0.003)}}, {type:'Feature',properties:{name:'Embers'},geometry:{type:'Polygon',coordinates:box(cx+0.004,cy-0.006,0.005,0.004)}} ]; }
+  else if(type==='quake'){ features=[ {type:'Feature',properties:{name:'Debris zone'},geometry:{type:'Polygon',coordinates:box(cx-0.006,cy+0.002,0.004,0.003)}}, {type:'Feature',properties:{name:'Bridge unsafe'},geometry:{type:'Polygon',coordinates:box(cx+0.01,cy-0.003,0.005,0.0025)}} ]; }
+  const gj={type:'FeatureCollection',features}; document.getElementById('hazardGeoJSON').value=JSON.stringify(gj,null,2); drawHazards(gj);
+}
+function drawHazards(geojson){
+  clearHazards();
+  hazardLayer=L.geoJSON(geojson,{style:{color:'#ef4444',weight:2,fillColor:'#ef4444',fillOpacity:.25}}).addTo(map);
+  const bufferMeters=getBufferMeters();
+  const bufferedFeatures=[]; (geojson.features||[]).forEach(f=>{ try{ bufferedFeatures.push(turf.buffer(f, bufferMeters, {units:'meters'})); }catch(e){ console.warn('buffer error',e);} });
+  hazardBufferLayer=L.geoJSON({type:'FeatureCollection',features:bufferedFeatures},{style:{color:'#f59e0b',weight:2,fillColor:'#f59e0b',fillOpacity:.15}}).addTo(map);
+}
+function loadHazardsFromTextarea(){ const txt=document.getElementById('hazardGeoJSON').value.trim(); if(!txt){ alert('Paste a GeoJSON FeatureCollection first.'); return; } let gj; try{ gj=JSON.parse(txt);}catch(e){ alert('Invalid JSON'); return;} drawHazards(gj); }
+function loadExampleHazards(){ const example={ type:'FeatureCollection', features:[ {type:'Feature',properties:{name:'Flooded Zone'},geometry:{type:'Polygon',coordinates:[[[ -79.392,43.651],[-79.382,43.651],[-79.382,43.658],[-79.392,43.658],[-79.392,43.651]]] }}, {type:'Feature',properties:{name:'Downed Power Lines'},geometry:{type:'Polygon',coordinates:[[[ -79.37,43.655],[-79.36,43.655],[-79.36,43.662],[-79.37,43.662],[-79.37,43.655]]] }} ]};
+  document.getElementById('hazardGeoJSON').value=JSON.stringify(example,null,2); drawHazards(example);
+}
+function getHazardBuffersAsArray(){ if(!hazardBufferLayer) return []; const arr=[]; hazardBufferLayer.eachLayer(l=>{ const gj=l.toGeoJSON(); if(gj.type==='FeatureCollection') gj.features.forEach(f=>arr.push(f)); else if(gj.type==='Feature') arr.push(gj); }); return arr; }
+function getHazardCoreAsArray(){ if(!hazardLayer) return []; const arr=[]; hazardLayer.eachLayer(l=>{ const gj=l.toGeoJSON(); if(gj.type==='FeatureCollection') gj.features.forEach(f=>arr.push(f)); else if(gj.type==='Feature') arr.push(gj); }); return arr; }
+
+/* ========= routing helpers ========= */
+async function fetchOSRMAlternatives(origin,dest,maxAlternatives=3){
+  const coords=`${origin[1]},${origin[0]};${dest[1]},${dest[0]}`;
+  const url=`${OSRM_BASE}/route/v1/driving/${coords}?alternatives=${maxAlternatives}&overview=full&geometries=geojson&steps=true`;
+  const res=await fetch(url); if(!res.ok) throw new Error('Routing failed');
+  const data=await res.json(); if(data.code!=='Ok'||!data.routes||!data.routes.length) throw new Error('No routes found');
+  return data.routes;
+}
+async function fetchOSRMSingle(origin,dest){
+  const coords=`${origin[1]},${origin[0]};${dest[1]},${dest[0]}`;
+  const url=`${OSRM_BASE}/route/v1/driving/${coords}?alternatives=false&overview=full&geometries=geojson&steps=true`;
+  const res=await fetch(url); if(!res.ok) throw new Error('Routing failed');
+  const data=await res.json(); if(data.code!=='Ok'||!data.routes||!data.routes.length) throw new Error('No route');
+  return data.routes[0];
+}
+function lineStringFromRoute(route){ return turf.lineString(route.geometry.coordinates); }
+function routeIntersectsPolys(route, polys){
+  if(!polys.length) return false;
+  const line=lineStringFromRoute(route);
+  return polys.some(poly=>{ try{ return !turf.booleanDisjoint(line, poly); }catch{ return false; } });
+}
+
+/* exposure metrics for preference inside buffers */
+function computeExposure(route){
+  const cores=getHazardCoreAsArray(); const buffers=getHazardBuffersAsArray();
+  const line=lineStringFromRoute(route);
+  const simplified=turf.simplify(line,{tolerance:0.00005,highQuality:false});
+  const coords=simplified.geometry.coordinates;
+  let total=0, bufferLen=0, coreHits=0;
+  const inCore = pt => cores.some(poly=>turf.booleanPointInPolygon(pt,poly));
+  const inBuf  = pt => buffers.some(poly=>turf.booleanPointInPolygon(pt,poly));
+  for(let i=0;i<coords.length-1;i++){
+    const seg=turf.lineString([coords[i],coords[i+1]]);
+    const len=turf.length(seg,{units:'meters'}); total+=len;
+    const mid=turf.midpoint(turf.point(coords[i]),turf.point(coords[i+1]));
+    if(inCore(mid)){ coreHits++; bufferLen+=len; }
+    else if(inBuf(mid)){ bufferLen+=len; }
+  }
+  const frac= total>0? bufferLen/total : 0;
+  return { coreHits, bufferLenMeters: bufferLen, frac };
+}
+
+/* detour planner: choose skirt points to get around cores */
+function candidateSkirtPoints(origin,dest){
+  const points=[];
+  const buffers=getHazardBuffersAsArray();
+  const add=(lng,lat)=>points.push([lat,lng]);
+  const pushBBoxRing=(bbox, padM=250)=>{
+    const poly=turf.bboxPolygon(bbox);
+    const grown=turf.buffer(poly, padM, {units:'meters'});
+    const b=turf.bbox(grown); const [minX,minY,maxX,maxY]=b;
+    const cx=(minX+maxX)/2, cy=(minY+maxY)/2;
+    add(minX,cy); add(maxX,cy); add(cx,minY); add(cx,maxY);
+    add(minX,minY); add(minX,maxY); add(maxX,minY); add(maxX,maxY);
+  };
+  buffers.forEach(f=>{ const bb=turf.bbox(f); pushBBoxRing(bb, 300); });
+
+  const a=turf.point([origin[1],origin[0]]), b=turf.point([dest[1],dest[0]]);
+  const mid=turf.midpoint(a,b);
+  const bearing=turf.bearing(a,b);
+  const perp1=bearing+90, perp2=bearing-90;
+  [400,800,1200].forEach(dist=>{
+    const p1=turf.destination(mid, dist/1000, perp1,{units:'kilometers'}).geometry.coordinates;
+    const p2=turf.destination(mid, dist/1000, perp2,{units:'kilometers'}).geometry.coordinates;
+    add(p1[0],p1[1]); add(p2[0],p2[1]);
+  });
+
+  // remove duplicates and points inside cores
+  const cores=getHazardCoreAsArray();
+  const uniq = []; const seen = new Set();
+  for(const [lat,lng] of points){
+    const k=lat.toFixed(5)+','+lng.toFixed(5);
+    if(seen.has(k)) continue;
+    seen.add(k);
+    const pt=turf.point([lng,lat]);
+    if(!cores.some(poly=>turf.booleanPointInPolygon(pt,poly))){
+      uniq.push([lat,lng]);
+    }
+  }
+  return uniq.slice(0,40);
+}
+async function routeVia(origin, viaList, dest){
+  let legs=[], coords=[], totalDist=0, totalDur=0;
+  let prev=origin;
+  for(const v of [...viaList, dest]){
+    const r=await fetchOSRMSingle(prev, v);
+    totalDist+=r.distance; totalDur+=r.duration; legs=legs.concat(r.legs);
+    coords=coords.concat(coords.length? r.geometry.coordinates.slice(1) : r.geometry.coordinates);
+    prev=v;
+  }
+  return { distance: totalDist, duration: totalDur, geometry:{type:'LineString',coordinates:coords}, legs:[...legs] };
+}
+async function planDetour(origin,dest){
+  // Limit candidates to speed up - only try first 15 points
+  const candidates = candidateSkirtPoints(origin,dest).slice(0, 15);
+  const results = [];
+  const maxAttempts = 8; // Limit attempts to prevent long waits
+  const timeout = 10000; // 10 second timeout
+
+  // Try single via point routes in parallel (limited concurrency)
+  const attempts = Math.min(maxAttempts, candidates.length);
+  const promises = [];
+  
+  for(let i=0; i<attempts; i++){
+    promises.push(
+      routeVia(origin, [candidates[i]], dest)
+        .then(r => {
+          const ex = computeExposure(r);
+          if(ex.coreHits===0){
+            return {route:r, ex};
+          }
+          return null;
+        })
+        .catch(() => null)
+    );
+  }
+
+  // Wait for first few results with timeout
+  try{
+    const settled = await Promise.allSettled(promises);
+    settled.forEach(result => {
+      if(result.status === 'fulfilled' && result.value){
+        results.push(result.value);
+      }
+    });
+  }catch(e){
+    console.warn('Detour planning error:', e);
+  }
+
+  // If we found good routes, return best one
+  if(results.length > 0){
+    const bufFree = results.filter(x=>x.ex.bufferLenMeters===0);
+    if(bufFree.length){
+      return { route: bufFree[0].route, note:'Detoured around hazards (buffer free)', ok:true };
+    }
+    results.sort((a,b)=>a.ex.bufferLenMeters-b.ex.bufferLenMeters);
+    return { route: results[0].route, note:'Detoured around hazards with minimal buffer overlap', ok:true };
+  }
+
+  return null;
+}
+
+/* ========= main buildRoute ========= */
+async function buildRoute(){
+  if(!originMarker){ alert('Set origin first'); return; }
+  if(!destMarker){ alert('Set destination first'); return; }
+  const o=[originMarker.getLatLng().lat,originMarker.getLatLng().lng];
+  const d=[destMarker.getLatLng().lat,destMarker.getLatLng().lng];
+
+  // Show loading state
+  const btnStart = document.getElementById('btnStart');
+  const originalText = btnStart ? btnStart.textContent : 'Start';
+  if(btnStart) btnStart.textContent = 'Calculating...';
+  if(btnStart) btnStart.disabled = true;
+
+  let routes; 
+  try{ 
+    routes=await fetchOSRMAlternatives(o,d,3);
+    if(!routes || routes.length === 0){
+      alert('No routes found. Please check your origin and destination.');
+      if(btnStart) btnStart.textContent = originalText;
+      if(btnStart) btnStart.disabled = false;
+      return;
+    }
+  }catch(e){ 
+    alert('Routing failed. Try again.'); 
+    console.error(e); 
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return; 
+  }
+
+  const cores=getHazardCoreAsArray(); 
+  const buffers=getHazardBuffersAsArray();
+  const hasHazards = cores.length > 0 || buffers.length > 0;
+
+  if(routeMode==='fastest'){
+    // For fastest mode, just pick the shortest duration route
+    routes.sort((a,b)=>(a.duration || 0)-(b.duration || 0));
+    const best = routes[0];
+    const alts = routes.slice(1);
+    drawRoutes(best, alts, {ok:true,note:'Fastest route'});
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return;
+  }
+
+  // safest mode
+  if(!hasHazards){
+    // No hazards, just use fastest route
+    routes.sort((a,b)=>(a.duration || 0)-(b.duration || 0));
+    drawRoutes(routes[0], routes.slice(1), {ok:true,note:'Safest (no hazards detected)'});
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return;
+  }
+
+  // Has hazards - find safest route
+  const coreFree = routes.filter(r=> !routeIntersectsPolys(r, cores));
+  const fullySafe = coreFree.filter(r=> !routeIntersectsPolys(r, buffers));
+
+  if(fullySafe.length){
+    // Found routes that avoid both cores and buffers
+    const best = fullySafe[0];
+    const alts = routes.filter(x=>x!==best);
+    drawRoutes(best, alts, {ok:true,note:'Avoided cores and buffers'});
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return;
+  }
+  
+  if(coreFree.length){
+    // Found routes that avoid cores but may touch buffers
+    const scored = coreFree.map(r=>({r,ex:computeExposure(r)}))
+                           .sort((a,b)=>a.ex.bufferLenMeters-b.ex.bufferLenMeters);
+    const best = scored[0].r;
+    const alts = routes.filter(x=>x!==best);
+    drawRoutes(best, alts, {ok:true,note:'Avoided cores with minimal buffer contact'});
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return;
+  }
+  
+  // All routes intersect cores - try detour (with timeout)
+  toast('Finding detour route...');
+  const detourPromise = planDetour(o,d);
+  const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 8000)); // 8 second timeout
+  
+  const detour = await Promise.race([detourPromise, timeoutPromise]);
+  if(detour){
+    drawRoutes(detour.route, [], {ok:true, note:detour.note});
+    if(btnStart) btnStart.textContent = originalText;
+    if(btnStart) btnStart.disabled = false;
+    return;
+  }
+  
+  // nothing safe - show fastest route anyway with warning
+  routes.sort((a,b)=>(a.duration || 0)-(b.duration || 0));
+  drawRoutes(routes[0], routes.slice(1), {ok:false,note:'Warning: Route intersects hazard core'});
+  toast('All routes intersect a hazard core. Showing fastest route with warning.');
+  if(btnStart) btnStart.textContent = originalText;
+  if(btnStart) btnStart.disabled = false;
+}
+
+/* ========= nearest safe ========= */
+async function routeToNearestSafety(){
+  if(!originMarker){ alert('Set origin first'); return; }
+  if(safetyZones.length===0){ alert('Add a safety zone first'); return; }
+  const o=[originMarker.getLatLng().lat,originMarker.getLatLng().lng];
+  const zones=safetyZones.map(z=>[z.lat,z.lon]);
+  const cores=getHazardCoreAsArray(), buffers=getHazardBuffersAsArray();
+
+  const outsideCore = zones.map((c,idx)=>({idx,pt:turf.point([c[1],c[0]])}))
+                           .filter(x=> !cores.some(poly=>turf.booleanPointInPolygon(x.pt,poly)));
+  if(!outsideCore.length){ toast('All safety zones are inside a core hazard.'); return; }
+
+  const t1 = outsideCore.filter(x=> !buffers.some(poly=>turf.booleanPointInPolygon(x.pt,poly))).map(x=>x.idx);
+  const t2 = outsideCore.filter(x=>  buffers.some(poly=>turf.booleanPointInPolygon(x.pt,poly))).map(x=>x.idx);
+
+  const coordStr=[o,...zones].map(c=>`${c[1]},${c[0]}`).join(';');
+  const url=`${OSRM_BASE}/table/v1/driving/${coordStr}?sources=0&annotations=duration`;
+  let data; try{ const res=await fetch(url); data=await res.json(); }catch(e){ alert('Could not compute travel times.'); return; }
+  const row=data && data.durations && data.durations[0]; if(!row){ alert('Travel time matrix unavailable.'); return; }
+
+  const bestIndex=(indices)=>{ let j=-1, best=Infinity; for(const i of indices){ const col=i+1, v=row[col]; if(typeof v==='number'&&v<best){ best=v; j=col; }} return j; };
+  let bestJ=bestIndex(t1), note='Nearest zone outside buffers and cores';
+  if(bestJ===-1){ bestJ=bestIndex(t2); note='Nearest zone outside cores (in buffer)'; }
+  if(bestJ===-1){ toast('No reachable safety zone.'); return; }
+
+  const chosen=zones[bestJ-1]; setDestination([chosen[0],chosen[1]]); buildRoute();
+  const sum=document.getElementById('summary'); if(sum){ const chip=document.createElement('span'); chip.className='chip'; chip.textContent=note; sum.prepend(chip); }
+}
+
+/* ========= render route ========= */
+function humanDuration(sec){ const m=Math.round(sec/60); if(m<60) return m+' min'; const h=Math.floor(m/60), mm=m%60; return h+' hr '+(mm?mm+' min':''); }
+function km(m){ return (m/1000).toFixed(2)+' km'; }
+function readableStep(s){ const name=s.name||s.ref||s.destinations||'road'; const inst=(s.maneuver&&s.maneuver.instruction)||'Continue'; const dist=Math.round(s.distance||0); return {inst,name,dist}; }
+function drawRoutes(best, alts, meta){
+  if(routeLayer){ map.removeLayer(routeLayer); routeLayer=null; }
+  altRouteLayers.forEach(l=>{ try{ map.removeLayer(l);}catch{} }); altRouteLayers=[];
+  alts.forEach(r=>{ const l=L.geoJSON(r.geometry,{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--alt').trim()||'#64748b',weight:5,opacity:.7}}).addTo(map); altRouteLayers.push(l); });
+  routeLayer=L.geoJSON(best.geometry,{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--safe').trim()||'#00b7ff',weight:7,opacity:.95}}).addTo(map);
+  try{ map.fitBounds(routeLayer.getBounds(),{padding:[40,40]}); }catch{}
+  const sum=document.getElementById('summary'); const chips=[];
+  if(best.duration) chips.push(`<span class="chip">⏱ ${humanDuration(best.duration)}</span>`);
+  if(best.distance) chips.push(`<span class="chip">📏 ${km(best.distance)}</span>`);
+  if(meta&&meta.note) chips.push(`<span class="chip" style="border-color:${meta.ok?'var(--ok)':'var(--warn)'}">${meta.note}</span>`);
+  chips.push(`<span class="chip">Pref: ${routeMode==='safest'?'Safest':'Fastest'}</span>`);
+  sum.innerHTML=chips.join('');
+  const stepsEl=document.getElementById('steps'); const out=[]; let n=1;
+  best.legs.forEach(leg=>leg.steps.forEach(s=>{ const {inst,name,dist}=readableStep(s); out.push(`<div class="step"><div class="num">${n++}</div><div><div style="font-weight:700">${inst}</div><div style="color:var(--muted)">${name} · ${dist} m</div></div></div>`); }));
+  stepsEl.innerHTML=out.length?out.join(''):'No steps found.';
+}
+
+/* ========= Import and Export Safety Zones (CSV or GeoJSON) ========= */
+function parseCSV(text){
+  const rows=[]; let row=[]; let cur=''; let inQ=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(ch==='"'){ if(inQ && text[i+1]==='"'){ cur+='"'; i++; } else { inQ=!inQ; } }
+    else if(ch===',' && !inQ){ row.push(cur); cur=''; }
+    else if((ch==='\n'||ch==='\r') && !inQ){ if(cur!==''||row.length){ row.push(cur); rows.push(row); row=[]; cur=''; } }
+    else { cur+=ch; }
+  }
+  if(cur!==''||row.length){ row.push(cur); rows.push(row); }
+  return rows.filter(r=>r.some(c=>String(c).trim().length));
+}
+async function importSafetyZonesFromText(text, isJSON=false){
+  const status=document.getElementById('importStatus'); let added=0, skipped=0, geocoded=0;
+  try{
+    if(isJSON){
+      const gj=JSON.parse(text);
+      if(gj.type!=='FeatureCollection') throw new Error('JSON must be a GeoJSON FeatureCollection.');
+      for(const f of gj.features){
+        let lat,lon,name=(f.properties&&f.properties.name)||'Safety Zone';
+        if(f.geometry&&f.geometry.type==='Point'){ lat=f.geometry.coordinates[1]; lon=f.geometry.coordinates[0]; }
+        else if(f.geometry){ const c=turf.center(f).geometry.coordinates; lon=c[0]; lat=c[1]; }
+        if(Number.isFinite(lat)&&Number.isFinite(lon)) { if(addIfNew({name,lat,lon})) added++; else skipped++; }
+      }
+    } else {
+      const rows=parseCSV(text); if(!rows.length) throw new Error('Empty file');
+      const header=rows[0].map(h=>h.trim().toLowerCase());
+      const idxName=header.indexOf('name'), idxLat=header.indexOf('lat'), idxLon=header.indexOf('lon'), idxAddr=header.indexOf('address');
+      if(idxName===-1) throw new Error('CSV must include a "name" column');
+      if(idxAddr!==-1){
+        for(let i=1;i<rows.length;i++){ const name=rows[i][idxName]?.trim(); const addr=rows[i][idxAddr]?.trim(); if(!name||!addr) continue; const p=await geocode(addr); if(p){ geocoded++; if(addIfNew({name,lat:p.lat,lon:p.lon})) added++; else skipped++; } }
+      } else if(idxLat!==-1 && idxLon!==-1){
+        for(let i=1;i<rows.length;i++){ const name=rows[i][idxName]?.trim(); const lat=parseFloat(rows[i][idxLat]); const lon=parseFloat(rows[i][idxLon]); if(!name||!Number.isFinite(lat)||!Number.isFinite(lon)) continue; if(addIfNew({name,lat,lon})) added++; else skipped++; }
+      } else { throw new Error('CSV header not recognized. Use "name,lat,lon" or "name,address".'); }
+    }
+    refreshSafetyDropdown(); drawSafetyMarkers();
+    if(status) status.textContent=`Imported ${added} zone(s). Skipped ${skipped}. ${geocoded?('Geocoded '+geocoded+'.'):''}`;
+    toast('Import complete');
+  }catch(e){ console.error(e); alert('Import failed: '+e.message); }
+}
+
+/* =====================================================================================
+   USER HAZARD PINS (from DisasterWatch), integrated on the same map
+   ===================================================================================== */
+
+/* Storage and UI refs for pins */
+let entries = JSON.parse(localStorage.getItem('hazards')||'[]');
+let latestImg = null, latestCoords = null;
+
+const gpsBtn = document.getElementById('gpsBtn');
+const photoInput = document.getElementById('photo');
+const gpsStatus = document.getElementById('gpsStatus');
+const saveBtn = document.getElementById('save');
+const typeSel = document.getElementById('type');
+const sevInput = document.getElementById('severity');
+const notes = document.getElementById('notes');
+const err = document.getElementById('err');
+const exportGeo = document.getElementById('exportGeo');
+const importGeo = document.getElementById('importGeo');
+
+/* Color ramp for severity: 0 green, 50 yellow, 100 red */
+function severityColor(sev){
+  sev = Math.max(0,Math.min(100,Number(sev)||0));
+  if (sev <= 50) { const t=sev/50; const r=Math.round(255*t); return `rgb(${r},255,0)`; }
+  const t=(sev-50)/50; const g=Math.round(255*(1-t)); return `rgb(255,${g},0)`;
+}
+/* Paint both severity slider and buffer slider as solid tracks */
+function paintSlider(el, valueToColor){
+  const v = Number(el.value) || 0;
+  const c = valueToColor(v);
+  el.style.setProperty('--track-color', c);
+}
+/* Severity slider painter */
+function paintSeveritySlider(){ paintSlider(sevInput, severityColor); }
+
+/* Buffer slider painter uses blue hue for consistency with theme, scaled by meters */
+function bufferColorMeters(m){ // 0 to 1000 meters
+  const t = Math.max(0, Math.min(1000, m)) / 1000;
+  // interpolate from teal to blue visually
+  const r = Math.round(0 + (22-0)*t);
+  const g = Math.round(180 + (115-180)*t);
+  const b = Math.round(170 + (255-170)*t);
+  return `rgb(${r},${g},${b})`;
+}
+function paintBufferSlider(){ paintSlider(document.getElementById('bufferSlider'), bufferColorMeters); }
+
+/* Draw pins to the dedicated layer */
+function redrawPins(){
+  userPinsLayer.clearLayers();
+  const tgl = document.getElementById('togglePins');
+  const showPins = !tgl || tgl.checked;
+
+  if(!showPins) return;
+
+  for (const e of entries){
+    const color = severityColor(e.severity);
+    const m = L.circleMarker([e.lat,e.lng],{radius:10,color,fillColor:color,fillOpacity:0.9});
+    m.bindPopup(`<div style="min-width:240px">
+      <img src="${e.img}" style="width:100%;border-radius:10px;border:1px solid var(--panel-border)"/>
+      <div style="margin-top:6px;font-size:12px;color:var(--muted)">${new Date(e.ts).toLocaleString()}</div>
+      <div style="font-size:12px">${e.type} • ${e.severity}/100</div>
+      ${e.note?`<div style="font-size:12px;margin-top:4px">${e.note}</div>`:''}
+    </div>`);
+    m.addTo(userPinsLayer);
+  }
+}
+function saveEntries(){ localStorage.setItem('hazards', JSON.stringify(entries)); }
+
+/* GPS button for pins */
+if(gpsBtn){
+  gpsBtn.addEventListener('click', ()=>{
+    if(!navigator.geolocation){ err.textContent='Geolocation not supported.'; return; }
+    gpsStatus.textContent='Getting location...';
+    navigator.geolocation.getCurrentPosition(pos=>{
+      latestCoords={lat:pos.coords.latitude,lng:pos.coords.longitude};
+      gpsStatus.textContent=`Lat ${latestCoords.lat.toFixed(5)}, Lng ${latestCoords.lng.toFixed(5)}`;
+      map.flyTo([latestCoords.lat,latestCoords.lng],14);
+    }, ()=>{ gpsStatus.textContent='Unable to retrieve location.'; });
+  });
+}
+
+/* Photo input with EXIF GPS */
+if(photoInput){
+  photoInput.addEventListener('change', async e=>{
+    const f = e.target.files?.[0]; if(!f) return;
+    const r = new FileReader(); r.onload=()=>latestImg=r.result; r.readAsDataURL(f);
+    try{ const gps = await exifr.gps(f);
+      if(gps){ latestCoords={lat:gps.latitude,lng:gps.longitude};
+        gpsStatus.textContent=`EXIF: ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`;
+        map.flyTo([gps.latitude,gps.longitude],14);
+      }
+    }catch{}
+  });
+}
+
+/* Save new pin */
+if(saveBtn){
+  saveBtn.addEventListener('click', ()=>{
+    err.textContent='';
+    if(!latestImg){ err.textContent='Choose a photo first.'; return; }
+    if(!latestCoords){ err.textContent='Set location first.'; return; }
+    const e={ id:crypto.randomUUID(), lat:latestCoords.lat, lng:latestCoords.lng,
+      type:typeSel.value, severity:Number(sevInput.value)||0, note:notes.value.trim(), img:latestImg, ts:Date.now() };
+    entries.unshift(e); saveEntries();
+    latestImg=null; latestCoords=null; document.getElementById('photo').value=''; notes.value='';
+    redrawPins(); map.flyTo([e.lat,e.lng],15);
+  });
+}
+
+/* Import and Export pins as GeoJSON */
+if(exportGeo){
+  exportGeo.addEventListener('click', ()=>{
+    const fc={ type:'FeatureCollection', features: entries.map(e=>({ type:'Feature', id:e.id, properties:e, geometry:{type:'Point',coordinates:[e.lng,e.lat]} })) };
+    const blob=new Blob([JSON.stringify(fc,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download='hazards.geojson'; a.click(); URL.revokeObjectURL(url);
+  });
+}
+if(importGeo){
+  importGeo.addEventListener('click', ()=>{
+    const input=document.createElement('input'); input.type='file'; input.accept='application/json';
+    input.onchange=async()=>{ const f=input.files?.[0]; if(!f) return; const txt=await f.text();
+      try{ const fc=JSON.parse(txt);
+        entries = fc.features.map(f=>({ ...f.properties, lat:f.geometry.coordinates[1], lng:f.geometry.coordinates[0] }));
+        saveEntries(); redrawPins();
+      }catch{ err.textContent='Invalid GeoJSON.'; }
+    }; input.click();
+  });
+}
+
+/* ========= Layer toggles ========= */
+function syncLayerToggles(){
+  document.getElementById('toggleRoute')?.addEventListener('change',e=>{ if(routeLayer){ if(e.target.checked){ routeLayer.addTo(map);} else { map.removeLayer(routeLayer);} }});
+  document.getElementById('toggleAlt')?.addEventListener('change',e=>{ altRouteLayers.forEach(l=>{ if(e.target.checked){ l.addTo(map);} else { map.removeLayer(l);} }); });
+  document.getElementById('toggleHaz')?.addEventListener('change',e=>{ if(hazardLayer){ if(e.target.checked){ hazardLayer.addTo(map);} else { map.removeLayer(hazardLayer);} }});
+  document.getElementById('toggleBuf')?.addEventListener('change',e=>{ if(hazardBufferLayer){ if(e.target.checked){ hazardBufferLayer.addTo(map);} else { map.removeLayer(hazardBufferLayer);} }});
+  document.getElementById('toggleSafe')?.addEventListener('change',e=>setSafetyMarkersVisible(e.target.checked));
+  document.getElementById('togglePins')?.addEventListener('change',()=>redrawPins());
+  document.getElementById('toggleMessages')?.addEventListener('change',()=>updateMessageMarkers());
+}
+
+/* ========= Range controls color painting ========= */
+function severityColorInit(){
+  paintSeveritySlider();
+  sevInput?.addEventListener('input', paintSeveritySlider);
+}
+function bufferSliderInit(){
+  const buf = document.getElementById('bufferSlider');
+  const lbl = document.getElementById('bufferLbl');
+  if(!buf) return;
+  const setLbl=()=>{ lbl.textContent = `${buf.value} m`; paintBufferSlider(); if(hazardLayer){ // rebuild buffers when user changes it
+      try{
+        const txt=document.getElementById('hazardGeoJSON').value.trim();
+        if(txt){
+          const gj=JSON.parse(txt);
+          drawHazards(gj);
+        }
+      }catch{}
+    }
+  };
+  setLbl();
+  buf.addEventListener('input', setLbl);
+}
+function getBufferMeters(){ const v=parseFloat(document.getElementById('bufferSlider')?.value||'350'); return Number.isFinite(v)? v : 350; }
+
+/* ========= ResQLink Messaging ========= */
+let resqlinkMessages = [];
+let resqlinkMessageIds = new Set();
+
+function getResQLinkApiUrl(){
+  const input = document.getElementById('resqlinkApiUrl');
+  return input ? input.value.trim() : 'http://localhost:3001';
+}
+
+function updateResQLinkStatus(status, color){
+  const statusEl = document.getElementById('resqlinkStatus');
+  if(statusEl){
+    statusEl.textContent = status;
+    statusEl.style.color = color || 'var(--muted)';
+  }
+}
+
+function parseLocationFromMessage(msg){
+  // Try to extract coordinates from message text
+  // Patterns: "lat:43.65,lon:-79.38", "43.65,-79.38", "at 43.65,-79.38", etc.
+  const coordPatterns = [
+    /lat[:\s]*]?\s*([-+]?\d+\.?\d*)[,\s]+lon[:\s]*?\s*([-+]?\d+\.?\d*)/i,
+    /([-+]?\d+\.?\d*)[,\s]+([-+]?\d+\.?\d*)/,
+    /at\s+([-+]?\d+\.?\d*)[,\s]+([-+]?\d+\.?\d*)/i
+  ];
+  
+  for(const pattern of coordPatterns){
+    const match = msg.match(pattern);
+    if(match){
+      const lat = parseFloat(match[1]);
+      const lon = parseFloat(match[2]);
+      if(!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180){
+        return {lat, lon};
+      }
+    }
+  }
+  return null;
+}
+
+function addMessageMarker(msg, location){
+  if(!resqlinkMessagesLayer || !location) return;
+  
+  const marker = L.circleMarker([location.lat, location.lon], {
+    radius: 8,
+    color: '#1673ff',
+    fillColor: '#1673ff',
+    fillOpacity: 0.8,
+    weight: 2
+  });
+  
+  const formatted = formatMessageForDisplay(msg);
+  const popupContent = `<div style="min-width:200px">
+    <div style="font-weight:700;margin-bottom:4px">ResQLink Message</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${formatted.timestamp}${formatted.sender ? ' • ' + formatted.sender : ''}</div>
+    <div style="font-size:13px">${formatted.text}</div>
+  </div>`;
+  
+  marker.bindPopup(popupContent);
+  marker.addTo(resqlinkMessagesLayer);
+  
+  return marker;
+}
+
+function formatMessageForDisplay(msg){
+  // Try to parse structured message or use as-is
+  let displayText = msg;
+  let timestamp = '';
+  let sender = '';
+  
+  // Check if message contains timestamp info (from backend format)
+  const timestampMatch = msg.match(/Received message at ([^:]+):/);
+  if(timestampMatch){
+    timestamp = timestampMatch[1];
+    const senderMatch = msg.match(/from ([^:]+):/);
+    if(senderMatch){
+      sender = senderMatch ? senderMatch[1] : '';
+      displayText = msg.replace(/Received message at [^:]+: from [^:]+: /, '');
+    }
+  }
+  
+  return {
+    text: displayText,
+    timestamp: timestamp || new Date().toLocaleString(),
+    sender: sender,
+    raw: msg
+  };
+}
+
+function renderMessages(){
+  const container = document.getElementById('resqlinkMessages');
+  if(!container) return;
+  
+  if(resqlinkMessages.length === 0){
+    container.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:20px">No messages yet</div>';
+    return;
+  }
+  
+  container.innerHTML = resqlinkMessages.map((msg, idx) => {
+    const formatted = formatMessageForDisplay(msg);
+    const location = parseLocationFromMessage(msg);
+    
+    return `<div style="background:var(--panel);border:1px solid var(--panel-border);border-radius:8px;padding:10px;font-size:12px">
+      ${formatted.timestamp ? `<div style="color:var(--muted);font-size:11px;margin-bottom:4px">${formatted.timestamp}${formatted.sender ? ' • ' + formatted.sender : ''}</div>` : ''}
+      <div style="line-height:1.4">${formatted.text}</div>
+      ${location ? `<div style="color:var(--accent);font-size:11px;margin-top:4px">📍 ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}</div>` : ''}
+    </div>`;
+  }).join('');
+  
+  // Auto-scroll to bottom
+  container.scrollTop = container.scrollHeight;
+}
+
+function updateMessageMarkers(){
+  if(!resqlinkMessagesLayer) return;
+  
+  resqlinkMessagesLayer.clearLayers();
+  
+  const toggle = document.getElementById('toggleMessages');
+  if(toggle && !toggle.checked) return;
+  
+  resqlinkMessages.forEach(msg => {
+    const location = parseLocationFromMessage(msg);
+    if(location){
+      addMessageMarker(msg, location);
+    }
+  });
+}
+
+async function fetchResQLinkMessages(){
+  const apiUrl = getResQLinkApiUrl();
+  if(!apiUrl) return;
+  
+  try{
+    const response = await fetch(`${apiUrl}/api/messages`, {
+      method: 'GET',
+      headers: {'Accept': 'application/json'}
+    });
+    
+    if(!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    
+    const data = await response.json();
+    if(!Array.isArray(data)) {
+      console.warn('Expected array but got:', typeof data, data);
+      return;
+    }
+    
+    // Update messages list, avoiding duplicates
+    const newMessages = [];
+    data.forEach(msg => {
+      const msgStr = typeof msg === 'string' ? msg : JSON.stringify(msg);
+      if(!resqlinkMessageIds.has(msgStr)){
+        resqlinkMessageIds.add(msgStr);
+        newMessages.push(msgStr);
+      }
+    });
+    
+    if(newMessages.length > 0){
+      resqlinkMessages = [...resqlinkMessages, ...newMessages].slice(-100); // Keep last 100
+      renderMessages();
+      updateMessageMarkers();
+    }
+    
+    updateResQLinkStatus('Connected', 'var(--ok)');
+    resqlinkConnected = true;
+    const connectBtn = document.getElementById('resqlinkConnect');
+    if(connectBtn && (connectBtn.textContent === 'Connecting...' || connectBtn.textContent === 'Connect')) {
+      connectBtn.textContent = 'Disconnect';
+    }
+  }catch(err){
+    console.error('Failed to fetch messages:', err);
+    if(resqlinkConnected){
+      updateResQLinkStatus('Disconnected', 'var(--bad)');
+      resqlinkConnected = false;
+    }
+  }
+}
+
+async function sendResQLinkMessage(){
+  const input = document.getElementById('resqlinkMessageInput');
+  if(!input) return;
+  
+  const message = input.value.trim();
+  if(!message) return;
+  
+  const apiUrl = getResQLinkApiUrl();
+  if(!apiUrl){
+    toast('Please set API URL');
+    return;
+  }
+  
+  const sendBtn = document.getElementById('resqlinkSend');
+  if(sendBtn) sendBtn.disabled = true;
+  
+  try{
+    const response = await fetch(`${apiUrl}/api/send`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({message: message})
+    });
+    
+    if(!response.ok) {
+      const errorText = await response.text().catch(() => 'Unknown error');
+      throw new Error(`HTTP ${response.status}: ${errorText}`);
+    }
+    
+    input.value = '';
+    toast('Message sent');
+    
+    // Refresh messages after a short delay
+    setTimeout(fetchResQLinkMessages, 500);
+  }catch(err){
+    console.error('Failed to send message:', err);
+    toast(`Failed to send: ${err.message}`);
+    updateResQLinkStatus('Error', 'var(--bad)');
+  }finally{
+    if(sendBtn) sendBtn.disabled = false;
+  }
+}
+
+function startResQLinkPolling(){
+  if(resqlinkPollInterval) clearInterval(resqlinkPollInterval);
+  updateResQLinkStatus('Connecting...', 'var(--warn)');
+  const connectBtn = document.getElementById('resqlinkConnect');
+  if(connectBtn) connectBtn.textContent = 'Connecting...';
+  fetchResQLinkMessages(); // Initial fetch
+  resqlinkPollInterval = setInterval(fetchResQLinkMessages, 2000); // Poll every 2 seconds
+  if(connectBtn) connectBtn.textContent = 'Disconnect';
+  toast('ResQLink connected');
+}
+
+function stopResQLinkPolling(){
+  if(resqlinkPollInterval){
+    clearInterval(resqlinkPollInterval);
+    resqlinkPollInterval = null;
+  }
+  resqlinkConnected = false;
+  updateResQLinkStatus('Disconnected', 'var(--muted)');
+  const connectBtn = document.getElementById('resqlinkConnect');
+  if(connectBtn) connectBtn.textContent = 'Connect';
+}
+
+/* ========= Wiring and startup ========= */
+window.addEventListener('DOMContentLoaded',()=>{
+  initMap(); locateMe();
+
+  setupAutocomplete('originSearch','acOrigin',true);
+  setupAutocomplete('destSearch','acDest',false);
+
+  document.getElementById('originSearch').addEventListener('keydown',e=>{
+    if(e.key==='Enter'){
+      if(e.target.value.trim().toLowerCase()==='my location') locateMe();
+      else geocode(e.target.value).then(p=>{ if(!p) return alert('No result'); setOrigin([p.lat,p.lon]); map.setView([p.lat,p.lon],15); });
+    }});
+  document.getElementById('destSearch').addEventListener('keydown',e=>{
+    if(e.key==='Enter'){
+      geocode(e.target.value).then(p=>{ if(!p) return alert('No result'); setDestination([p.lat,p.lon]); map.setView([p.lat,p.lon],15); });
+    }});
+
+  document.getElementById('btnStart').onclick=buildRoute;
+  document.getElementById('btnNearestSafety').onclick=routeToNearestSafety;
+  document.getElementById('btnSwap').onclick=swapAandB;
+  
+  // ResQLink button - toggle panel and scroll to it
+  document.getElementById('btnResQLink')?.addEventListener('click', ()=>{
+    const panel = document.getElementById('resqlinkPanel');
+    if(panel){
+      panel.open = true; // Open the panel
+      // Scroll the panel into view
+      setTimeout(() => {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 100);
+    }
+  });
+
+  const btnSafe=document.getElementById('modeSafest');
+  const btnFast=document.getElementById('modeFastest');
+  btnSafe.onclick=()=>{ routeMode='safest'; btnSafe.classList.add('active'); btnFast.classList.remove('active'); };
+  btnFast.onclick=()=>{ routeMode='fastest'; btnFast.classList.add('active'); btnSafe.classList.remove('active'); };
+
+  // Accordion toggles and theme buttons
+  syncLayerToggles();
+  document.getElementById('btnTheme')?.addEventListener('click',()=>document.body.classList.toggle('light'));
+  document.getElementById('btnTheme2')?.addEventListener('click',()=>document.body.classList.toggle('light'));
+
+  // Settings actions
+  document.getElementById('btnMockFlood')?.addEventListener('click',()=>mockHazards('flood'));
+  document.getElementById('btnMockWildfire')?.addEventListener('click',()=>mockHazards('wildfire'));
+  document.getElementById('btnMockQuake')?.addEventListener('click',()=>mockHazards('quake'));
+  document.getElementById('btnClearHazards')?.addEventListener('click',clearHazards);
+  document.getElementById('btnLoadHazards')?.addEventListener('click',loadHazardsFromTextarea);
+  document.getElementById('btnExampleHazards')?.addEventListener('click',loadExampleHazards);
+
+  document.getElementById('btnAddSafety')?.addEventListener('click',addSafetyZoneFromInput);
+  document.getElementById('btnNearestSafety2')?.addEventListener('click',routeToNearestSafety);
+  document.getElementById('btnLocate')?.addEventListener('click',locateMe);
+
+  // Drag and drop import for safety zones
+  const drop=document.getElementById('drop');
+  drop?.addEventListener('dragover', e=>{ e.preventDefault(); drop.classList.add('drag'); });
+  drop?.addEventListener('dragleave', ()=>drop.classList.remove('drag'));
+  drop?.addEventListener('drop', async e=>{ e.preventDefault(); drop.classList.remove('drag'); const file=e.dataTransfer.files[0]; if(!file) return; const text=await file.text(); await importSafetyZonesFromText(text, file.name.endsWith('.json')); });
+  document.getElementById('btnImport')?.addEventListener('click',async()=>{ const f=document.getElementById('fileImport').files[0]; if(!f){ alert('Choose a file'); return; } const text=await f.text(); await importSafetyZonesFromText(text, f.name.endsWith('.json')); });
+
+  document.getElementById('btnDownloadTemplate')?.addEventListener('click',()=>{ const csv='name,lat,lon\nCity Hall Shelter,43.6534817,-79.3839347\nCommunity Center West,43.645,-79.4\nHigh School Gym,43.66,-79.35\n'; const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='safety_zones_template.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); });
+  document.getElementById('btnExportCSV')?.addEventListener('click',()=>{ const lines=['name,lat,lon']; safetyZones.forEach(z=>lines.push(`"${z.name.replace(/"/g,'""')}",${z.lat},${z.lon}`)); const blob=new Blob([lines.join("\\n")],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='safety_zones.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); });
+  document.getElementById('btnExportGeoJSON')?.addEventListener('click',()=>{ const fc={ type:'FeatureCollection', features: safetyZones.map(z=>({ type:'Feature', properties:{ name:z.name }, geometry:{ type:'Point', coordinates:[z.lon,z.lat] }})) }; const blob=new Blob([JSON.stringify(fc,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='safety_zones.geojson'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); });
+
+  document.getElementById('noticeClose')?.addEventListener('click', hideNotice);
+
+  // Sliders color painting
+  severityColorInit();
+  bufferSliderInit();
+
+  // Initial draw of user pins
+  redrawPins();
+  
+  // ResQLink auto-connect after a short delay
+  setTimeout(() => {
+    startResQLinkPolling();
+  }, 1000);
+  
+  // ResQLink event handlers
+  document.getElementById('resqlinkConnect')?.addEventListener('click', ()=>{
+    if(resqlinkConnected){
+      stopResQLinkPolling();
+      document.getElementById('resqlinkConnect').textContent = 'Connect';
+    } else {
+      startResQLinkPolling();
+      document.getElementById('resqlinkConnect').textContent = 'Disconnect';
+    }
+  });
+  
+  document.getElementById('resqlinkSend')?.addEventListener('click', sendResQLinkMessage);
+  
+  document.getElementById('resqlinkMessageInput')?.addEventListener('keypress', (e)=>{
+    if(e.key === 'Enter'){
+      sendResQLinkMessage();
+    }
+  });
+});
+
+/* ========= Map click for setting latestCoords for hazard pins ========= */
+if (window.addEventListener){
+  map?.on?.('click', e=>{ latestCoords={lat:e.latlng.lat,lng:e.latlng.lng};
+    const gpsStatus = document.getElementById('gpsStatus');
+    if(gpsStatus) gpsStatus.textContent=`Set from map: ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`; });
+}
+</script>
+</body>
+</html>
